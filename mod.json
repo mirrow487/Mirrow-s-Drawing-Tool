@@ -1,0 +1,43 @@
+{
+	"geode": "6.0.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "mirrow487.drawing-tool",
+	"name": "Mirrow's Drawing Tool",
+	"version": "v0.1.0",
+	"developer": "mirrow487",
+	"description": "Draw straight lines in the editor by dragging. One object per line.",
+	"settings": {
+		"thickness": {
+			"type": "float",
+			"name": "Line thickness (blocks)",
+			"description": "Thickness of new lines, in blocks. 1 = one full block.",
+			"default": 0.2,
+			"min": 0.03,
+			"max": 5.0
+		},
+		"color-channel": {
+			"type": "int",
+			"name": "Color channel",
+			"description": "Color channel ID for new lines (1011 = white, 1010 = black, or any channel 1-999).",
+			"default": 1011,
+			"min": 1,
+			"max": 1101
+		},
+		"angle-snap": {
+			"type": "bool",
+			"name": "Snap angle to 15 degrees",
+			"description": "Straight lines snap to 0, 15, 30, 45... degrees.",
+			"default": false
+		},
+		"z-order": {
+			"type": "int",
+			"name": "Z order",
+			"description": "Z order of new lines.",
+			"default": 0,
+			"min": -100,
+			"max": 100
+		}
+	}
+}
