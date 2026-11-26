@@ -5,7 +5,7 @@
 	},
 	"id": "mirrow487.drawing-tool",
 	"name": "Mirrow's Drawing Tool",
-	"version": "v0.3.0",
+	"version": "v0.4.0",
 	"developer": "mirrow487",
 	"description": "Draw lines, brush strokes, rectangles and circles in the editor with very few objects, plus an editor-only reference image.",
 	"settings": {
@@ -53,5 +53,10 @@
 			"min": 0.5,
 			"max": 30.0
 		}
+	},
+	"resources": {
+		"sprites": [
+			"resources/*.png"
+		]
 	}
 }

@@ -3,6 +3,7 @@
 #include <Geode/ui/GeodeUI.hpp>
 #include <Geode/utils/file.hpp>
 #include <asp/fs/fs.hpp>
+#include <Geode/utils/async.hpp>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -27,11 +28,7 @@ namespace {
     double settingBrushSmoothing() { return Mod::get()->getSettingValue<double>("brush-smoothing"); }
 
     ButtonSprite* makeBarButton(char const* text) {
-        auto spr = ButtonSprite::create(text, "bigFont.fnt", "GJ_button_04.png", .5f);
-        float target = 38.f;
-        float size = std::max(spr->getContentSize().width, spr->getContentSize().height);
-        if (size > 0.f) spr->setScale(target / size);
-        return spr;
+        return ButtonSprite::create(text, 46, true, "bigFont.fnt", "GJ_button_04.png", 30.f, .45f);
     }
 
     float dist(CCPoint a, CCPoint b) {
@@ -59,24 +56,6 @@ namespace {
         }
     }
 
-    asp::fs::Path referenceDir() {
-        auto dir = Mod::get()->getConfigDir() / "references";
-        (void)asp::fs::createDirAll(dir);
-        return dir;
-    }
-
-    std::vector<std::filesystem::path> referenceFiles() {
-        std::vector<std::filesystem::path> out;
-        std::error_code ec;
-        for (auto const& entry : std::filesystem::directory_iterator(std::filesystem::path(referenceDir().native()), ec)) {
-            if (!entry.is_regular_file()) continue;
-            auto ext = entry.path().extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg") out.push_back(entry.path());
-        }
-        std::sort(out.begin(), out.end());
-        return out;
-    }
 }
 
 class $modify(DrawEditorUI, EditorUI) {
@@ -90,11 +69,12 @@ class $modify(DrawEditorUI, EditorUI) {
         CCDrawNode* m_preview = nullptr;
         std::vector<std::pair<Tool, CCMenuItemSpriteExtra*>> m_toolButtons;
         CCMenuItemSpriteExtra* m_snapButton = nullptr;
+        CCMenu* m_panel = nullptr;
         // reference image
         CCSprite* m_ref = nullptr;
         std::string m_refPath;
-        int m_refIndex = -1;
         CCPoint m_refDragOffset;
+        bool m_refShown = true;
     };
 
     bool init(LevelEditorLayer* editorLayer) {
@@ -107,6 +87,7 @@ class $modify(DrawEditorUI, EditorUI) {
 
         this->addDrawTab();
         this->loadSavedReference();
+        this->schedule(schedule_selector(DrawEditorUI::updateDrawPanel), 0.f);
         return true;
     }
 
@@ -122,10 +103,13 @@ class $modify(DrawEditorUI, EditorUI) {
 
         auto makeTabSprite = [](char const* frame) {
             auto spr = CCSprite::createWithSpriteFrameName(frame);
-            auto label = CCLabelBMFont::create("Draw", "bigFont.fnt");
-            label->setScale(.28f);
-            label->setPosition(spr->getContentSize() / 2.f + CCPoint(0.f, 1.f));
-            spr->addChild(label);
+            auto icon = CCSprite::createWithSpriteFrameName("m_icon.png"_spr);
+            if (icon) {
+                float target = spr->getContentSize().height * .78f;
+                icon->setScale(target / std::max(1.f, icon->getContentSize().height));
+                icon->setPosition(spr->getContentSize() / 2.f + CCPoint(0.f, 1.f));
+                spr->addChild(icon);
+            }
             return spr;
         };
         auto tab = CCMenuItemToggler::create(
@@ -161,53 +145,95 @@ class $modify(DrawEditorUI, EditorUI) {
             }
         }
 
-        auto items = CCArray::create();
-        auto addItem = [&](char const* text, SEL_MenuHandler sel) {
-            auto btn = CCMenuItemSpriteExtra::create(makeBarButton(text), this, sel);
-            items->addObject(btn);
-            return btn;
-        };
-        auto addTool = [&](char const* text, Tool tool) {
-            auto btn = addItem(text, menu_selector(DrawEditorUI::onSelectTool));
-            btn->setTag(static_cast<int>(tool));
-            m_fields->m_toolButtons.push_back({ tool, btn });
-        };
-
-        // page 1: tools + stroke settings
-        addTool("Line", Tool::Line);
-        addTool("Brush", Tool::Brush);
-        addTool("Rect", Tool::Rect);
-        addTool("Circle", Tool::Circle);
-        addItem("Thin", menu_selector(DrawEditorUI::onThinner));
-        addItem("Thick", menu_selector(DrawEditorUI::onThicker));
-        m_fields->m_snapButton = addItem("Snap", menu_selector(DrawEditorUI::onToggleSnap));
-        addItem("Fill", menu_selector(DrawEditorUI::onToggleFill));
-        addItem("Set", menu_selector(DrawEditorUI::onOpenSettings));
-        // reference image
-        addItem("Ref", menu_selector(DrawEditorUI::onNextReference));
-        addItem("Folder", menu_selector(DrawEditorUI::onOpenReferenceFolder));
-        addTool("Move", Tool::MoveRef);
-        addItem("Size-", menu_selector(DrawEditorUI::onRefSmaller));
-        addItem("Size+", menu_selector(DrawEditorUI::onRefBigger));
-        addItem("Fade-", menu_selector(DrawEditorUI::onRefLessOpaque));
-        addItem("Fade+", menu_selector(DrawEditorUI::onRefMoreOpaque));
-        addItem("Hide", menu_selector(DrawEditorUI::onRefToggleVisible));
-        addItem("Del", menu_selector(DrawEditorUI::onRefRemove));
-
+        // The game expects one button bar per tab; ours stays empty because
+        // the tools live in our own panel below.
+        auto dummyItems = CCArray::create();
+        dummyItems->addObject(CCMenuItemSpriteExtra::create(CCSprite::create(), this, nullptr));
         auto refBar = static_cast<EditButtonBar*>(m_createButtonBars->objectAtIndex(0));
-        auto gm = GameManager::get();
-        int cols = gm->getIntGameVariable("0049");
-        int rows = gm->getIntGameVariable("0050");
-        if (cols <= 0) cols = 6;
-        if (rows <= 0) rows = 2;
-        auto bar = EditButtonBar::create(items, refBar->getPosition(), index, false, cols, rows);
+        auto bar = EditButtonBar::create(dummyItems, refBar->getPosition(), index, false, 6, 2);
         bar->setID("draw-button-bar"_spr);
         bar->setVisible(false);
+        bar->setScale(0.f);
         refBar->getParent()->addChild(bar, refBar->getZOrder());
         m_createButtonBars->addObject(bar);
-
         m_fields->m_tabIndex = index;
+
+        // ---- our panel: two rows inside the build area ----
+        auto panel = CCMenu::create();
+        panel->setID("draw-panel"_spr);
+        panel->setPosition({ 0.f, 0.f });
+        panel->setVisible(false);
+        this->addChild(panel, 101);
+        m_fields->m_panel = panel;
+
+        float left = winSize.width * .19f;
+        float right = winSize.width * .81f;
+        float rowTop = m_toolbarHeight * .70f;
+        float rowBottom = m_toolbarHeight * .30f;
+
+        auto placeRow = [&](std::vector<CCMenuItemSpriteExtra*> const& row, float y) {
+            if (row.empty()) return;
+            float step = (right - left) / static_cast<float>(row.size());
+            for (size_t i = 0; i < row.size(); i++) {
+                row[i]->setPosition({ left + step * (i + .5f), y });
+                float w = row[i]->getContentSize().width;
+                if (w > step - 4.f) row[i]->setScale((step - 4.f) / w);
+                row[i]->m_baseScale = row[i]->getScale();
+            }
+        };
+        auto make = [&](char const* text, SEL_MenuHandler sel) {
+            auto btn = CCMenuItemSpriteExtra::create(makeBarButton(text), this, sel);
+            panel->addChild(btn);
+            return btn;
+        };
+        auto makeTool = [&](char const* text, Tool tool) {
+            auto btn = make(text, menu_selector(DrawEditorUI::onSelectTool));
+            btn->setTag(static_cast<int>(tool));
+            m_fields->m_toolButtons.push_back({ tool, btn });
+            return btn;
+        };
+
+        std::vector<CCMenuItemSpriteExtra*> row1 = {
+            makeTool("Line", Tool::Line),
+            makeTool("Brush", Tool::Brush),
+            makeTool("Rect", Tool::Rect),
+            makeTool("Circle", Tool::Circle),
+            make("Thin", menu_selector(DrawEditorUI::onThinner)),
+            make("Thick", menu_selector(DrawEditorUI::onThicker)),
+            (m_fields->m_snapButton = make("Snap", menu_selector(DrawEditorUI::onToggleSnap))),
+            make("Fill", menu_selector(DrawEditorUI::onToggleFill)),
+            make("Set", menu_selector(DrawEditorUI::onOpenSettings)),
+        };
+        std::vector<CCMenuItemSpriteExtra*> row2 = {
+            make("Image", menu_selector(DrawEditorUI::onPickReference)),
+            makeTool("Move", Tool::MoveRef),
+            make("Size-", menu_selector(DrawEditorUI::onRefSmaller)),
+            make("Size+", menu_selector(DrawEditorUI::onRefBigger)),
+            make("Fade-", menu_selector(DrawEditorUI::onRefLessOpaque)),
+            make("Fade+", menu_selector(DrawEditorUI::onRefMoreOpaque)),
+            make("Hide", menu_selector(DrawEditorUI::onRefToggleVisible)),
+            make("Del", menu_selector(DrawEditorUI::onRefRemove)),
+        };
+        placeRow(row1, rowTop);
+        placeRow(row2, rowBottom);
+
+        auto refLabel = CCLabelBMFont::create("Reference", "goldFont.fnt");
+        refLabel->setScale(.4f);
+        refLabel->setPosition({ left + 4.f, (rowTop + rowBottom) / 2.f + 2.f });
+        refLabel->setAnchorPoint({ 0.f, .5f });
+        refLabel->setOpacity(150);
+        panel->addChild(refLabel);
+
         this->refreshToolButtons();
+    }
+
+    void updateDrawPanel(float) {
+        bool open = this->drawTabOpen() && this->isVisible();
+        if (m_fields->m_panel) m_fields->m_panel->setVisible(open);
+        if (m_fields->m_ref) {
+            bool playing = m_editorLayer->m_playbackMode == PlaybackMode::Playing;
+            m_fields->m_ref->setVisible(m_fields->m_refShown && !playing);
+        }
     }
 
     bool drawTabOpen() {
@@ -435,7 +461,7 @@ class $modify(DrawEditorUI, EditorUI) {
         Mod::get()->setSavedValue<std::string>(levelKey(), fmt::format(
             "{}|{:.2f}|{:.2f}|{:.4f}|{}|{}",
             f->m_refPath, f->m_ref->getPositionX(), f->m_ref->getPositionY(),
-            f->m_ref->getScale(), static_cast<int>(f->m_ref->getOpacity()), f->m_ref->isVisible() ? 1 : 0
+            f->m_ref->getScale(), static_cast<int>(f->m_ref->getOpacity()), f->m_refShown ? 1 : 0
         ));
     }
 
@@ -473,27 +499,35 @@ class $modify(DrawEditorUI, EditorUI) {
                            utils::numFromString<float>(parts[2]).unwrapOr(0.f) });
         spr->setScale(utils::numFromString<float>(parts[3]).unwrapOr(1.f));
         spr->setOpacity(static_cast<GLubyte>(utils::numFromString<int>(parts[4]).unwrapOr(128)));
-        spr->setVisible(parts[5] == "1");
+        m_fields->m_refShown = (parts[5] == "1");
     }
 
-    void onNextReference(CCObject*) {
-        auto files = referenceFiles();
-        if (files.empty()) {
-            this->notify("Put PNG/JPG files in the Folder first");
-            utils::file::openFolder(referenceDir());
-            return;
-        }
-        auto f = m_fields.self();
-        f->m_refIndex = (f->m_refIndex + 1) % static_cast<int>(files.size());
-        auto path = files[f->m_refIndex];
-        if (this->showReference(path.string())) {
-            this->notify("Reference: " + path.filename().string());
-            this->saveReference();
-        }
-    }
-
-    void onOpenReferenceFolder(CCObject*) {
-        utils::file::openFolder(referenceDir());
+    void onPickReference(CCObject*) {
+        WeakRef<EditorUI> self = this;
+        async::spawn(
+            utils::file::pick(utils::file::PickMode::OpenFile, utils::file::FilePickOptions {
+                .filters = { utils::file::FilePickOptions::Filter {
+                    .description = "Images",
+                    .files = { "*.png", "*.jpg", "*.jpeg" },
+                }}
+            }),
+            [self](utils::file::PickResult result) {
+                auto ui = self.lock();
+                if (!ui) return;
+                if (result.isErr()) {
+                    Notification::create("Could not open the file picker", NotificationIcon::Error)->show();
+                    return;
+                }
+                auto picked = std::move(result).unwrap();
+                if (!picked.has_value()) return;
+                auto path = std::filesystem::path(picked->native()).string();
+                auto editor = static_cast<DrawEditorUI*>(ui.data());
+                if (editor->showReference(path)) {
+                    editor->m_fields->m_refShown = true;
+                    editor->saveReference();
+                }
+            }
+        );
     }
 
     void onRefSmaller(CCObject*) {
@@ -524,7 +558,7 @@ class $modify(DrawEditorUI, EditorUI) {
 
     void onRefToggleVisible(CCObject*) {
         if (!m_fields->m_ref) return;
-        m_fields->m_ref->setVisible(!m_fields->m_ref->isVisible());
+        m_fields->m_refShown = !m_fields->m_refShown;
         this->saveReference();
     }
 
