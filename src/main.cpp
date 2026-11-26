@@ -2,6 +2,7 @@
 #include <Geode/modify/EditorUI.hpp>
 #include <Geode/ui/GeodeUI.hpp>
 #include <Geode/utils/file.hpp>
+#include <asp/fs/fs.hpp>
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -58,17 +59,16 @@ namespace {
         }
     }
 
-    std::filesystem::path referenceDir() {
+    asp::fs::Path referenceDir() {
         auto dir = Mod::get()->getConfigDir() / "references";
-        std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
+        (void)asp::fs::createDirAll(dir);
         return dir;
     }
 
     std::vector<std::filesystem::path> referenceFiles() {
         std::vector<std::filesystem::path> out;
         std::error_code ec;
-        for (auto const& entry : std::filesystem::directory_iterator(referenceDir(), ec)) {
+        for (auto const& entry : std::filesystem::directory_iterator(std::filesystem::path(referenceDir().native()), ec)) {
             if (!entry.is_regular_file()) continue;
             auto ext = entry.path().extension().string();
             std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
