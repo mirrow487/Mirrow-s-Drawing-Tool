@@ -5,7 +5,7 @@
 	},
 	"id": "mirrow487.drawing-tool",
 	"name": "Mirrow's Drawing Tool",
-	"version": "v0.1.0",
+	"version": "v0.2.0",
 	"developer": "mirrow487",
 	"description": "Draw straight lines in the editor by dragging. One object per line.",
 	"settings": {
